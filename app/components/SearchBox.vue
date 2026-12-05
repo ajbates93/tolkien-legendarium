@@ -49,8 +49,23 @@ const popOpen = computed(() => busy.value || needsTick.value || !!message.value 
 const widgetEl = ref<HTMLDivElement | null>(null);
 let widgetId: string | null = null;
 let pendingToken: ((t: string | null) => void) | null = null;
+/** Counts questions. Cancelling bumps it, so a token or answer that arrives later for an older question is dropped. */
+let run = 0;
 
-watch(q, () => { message.value = ""; if (!busy.value) choice.value = null; });
+watch(q, () => { if (busy.value) cancelAsk(); message.value = ""; if (!busy.value) choice.value = null; });
+
+/** Stop the question in progress: close the popover, stop the human check, and ignore any answer still on its way. */
+function cancelAsk() {
+  run++;
+  const p = pendingToken;
+  pendingToken = null;
+  p?.(null);
+  if (widgetId && window.turnstile) window.turnstile.reset(widgetId);
+  busy.value = false;
+  needsTick.value = false;
+  message.value = "";
+  choice.value = null;
+}
 
 const SCRIPT = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 function loadTurnstile(): Promise<Turnstile> {
@@ -88,9 +103,11 @@ async function getToken(): Promise<string | null> {
     ts.reset(widgetId);
   }
   return new Promise((resolve) => {
-    // Give up if verification never completes, rather than leaving the box on "Asking…".
-    const timer = setTimeout(() => { pendingToken = null; resolve(null); }, TOKEN_TIMEOUT_MS);
-    pendingToken = (t) => { clearTimeout(timer); resolve(t); };
+    // Give up if verification never completes, rather than leaving the box on "Asking…". Only clear our own
+    // callback: after a cancel, a newer question may be waiting on its own.
+    const finish = (t: string | null) => { clearTimeout(timer); if (pendingToken === finish) pendingToken = null; resolve(t); };
+    const timer = setTimeout(() => finish(null), TOKEN_TIMEOUT_MS);
+    pendingToken = finish;
     ts.execute(widgetId!);
   });
 }
@@ -118,19 +135,25 @@ async function ask(question: string) {
   message.value = "";
   choice.value = null;
   busy.value = true;
+  const mine = ++run;
   let intent: Intent;
   try {
     const token = await getToken();
+    if (mine !== run) return;
     needsTick.value = false;
     if (!token) { message.value = "Could not verify this browser. Try again."; return; }
     intent = await $fetch<Intent>("/api/ask", { method: "POST", body: { question, token } });
+    if (mine !== run) return;
   } catch (e) {
+    if (mine !== run) return;
     const status = (e as { statusCode?: number }).statusCode;
     message.value = status === 429 ? "Too many questions right now. Try again shortly." : status === 403 ? "Could not verify this browser. Try again." : "Search is not available right now.";
     return;
   } finally {
-    busy.value = false;
-    needsTick.value = false;
+    if (mine === run) {
+      busy.value = false;
+      needsTick.value = false;
+    }
   }
 
   if (intent.intent === "unknown" || !intent.a) {
@@ -175,7 +198,8 @@ function pickCollection(id: string) {
 }
 function closeAll() {
   hitsOpen.value = false;
-  if (!busy.value) { message.value = ""; choice.value = null; }
+  if (busy.value) cancelAsk();
+  else { message.value = ""; choice.value = null; }
 }
 function onDocDown(e: PointerEvent) { if (!(e.target as Element).closest?.(".find")) closeAll(); }
 function onDocKey(e: KeyboardEvent) { if (e.key === "Escape") closeAll(); }
@@ -222,6 +246,7 @@ onBeforeUnmount(() => {
       <p v-if="needsTick" class="ask-msg">Tick the box to confirm you’re human, and your question will go through.</p>
       <div ref="widgetEl" class="ask-widget" />
       <p v-if="message" class="ask-msg">{{ message }}</p>
+      <button v-if="busy" type="button" class="ask-cancel" @click="cancelAsk">Cancel</button>
       <div v-if="choice" class="ask-choice">
         <p class="ask-msg">Which {{ choice.label }} do you mean?</p>
         <ul>

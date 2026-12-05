@@ -232,3 +232,14 @@ header.top .find input,header.top .find.wide input{width:100%}
   #card{max-height:min(55%,calc(100% - 16px));padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));overscroll-behavior:contain}
   #card .acts{position:sticky;bottom:calc(-14px - env(safe-area-inset-bottom,0px));margin:12px -18px calc(-14px - env(safe-area-inset-bottom,0px));padding:10px 18px calc(10px + env(safe-area-inset-bottom,0px));background:var(--surface);border-top:1px solid var(--faint)}
 }
+/* Phones: touch targets. Header buttons are 40px with an invisible 2px edge, which makes a 44px target without
+   overlapping their neighbours (6px apart). The tree's zoom buttons and the card's close button are 44px. */
+@media (max-width:640px){
+  .menu-btn,.menu-clear{height:40px;position:relative}
+  .menu-btn.icon,.menu-btn.info{width:40px}
+  .menu-btn::after,.menu-clear::after{content:"";position:absolute;inset:-2px}
+  .zoom.on-tree button{min-width:44px;height:44px}
+  #card .x{top:2px;right:2px;width:44px;height:44px}
+  #card h2{padding-right:34px}
+  .ask-cancel{min-height:40px}
+}
